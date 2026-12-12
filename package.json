@@ -1,0 +1,21 @@
+{
+  "name": "lifeos-imap",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "IMAP/SMTP mailbox tool for LifeOS: the counterpart of gmail.ts, behind the same send gate. Exact dependency pins.",
+  "dependencies": {
+    "imapflow": "2.10.2",
+    "mailparser": "3.14.2",
+    "nodemailer": "10.3.1"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/basjes1977/lifeos-imap",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/basjes1977/lifeos-imap.git"
+  },
+  "scripts": {
+    "test:lifeos": "sh scripts/test-in-lifeos.sh"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "user": "me@example.org",
+  "imap": { "host": "mail.example.org", "port": 993, "secure": true },
+  "smtp": { "host": "mail.example.org", "port": 465, "secure": true },
+  "from": "me@example.org",
+  "copyTo": "me@example.org",
+  "password": { "env": "IMAP_PASSWORD" }
+}

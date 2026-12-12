@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-labelledby="t d">
+  <title id="t">lifeos-imap</title>
+  <desc id="d">Any IMAP mailbox in LifeOS, behind the same send gate as Gmail.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1020"/>
+      <stop offset="1" stop-color="#161233"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8B5CF6"/>
+      <stop offset="1" stop-color="#3B82F6"/>
+    </linearGradient>
+  </defs>
+
+  <clipPath id="card"><rect width="1280" height="360" rx="18"/></clipPath>
+  <g clip-path="url(#card)">
+    <rect width="1280" height="360" fill="url(#bg)"/>
+    <rect x="0" y="0" width="1280" height="6" fill="url(#accent)"/>
+  </g>
+
+  <!-- envelope -->
+  <g transform="translate(96 104)" fill="none" stroke="url(#accent)" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <rect x="0" y="0" width="200" height="140" rx="14"/>
+    <path d="M6 12 L100 84 L194 12"/>
+  </g>
+
+  <!-- gate: three bars the message passes through -->
+  <g fill="#8B5CF6">
+    <rect x="336" y="110" width="6" height="128" rx="3" opacity="0.95"/>
+    <rect x="356" y="110" width="6" height="128" rx="3" opacity="0.6"/>
+    <rect x="376" y="110" width="6" height="128" rx="3" opacity="0.3"/>
+  </g>
+
+  <text x="436" y="158" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="68" font-weight="700" fill="#F8FAFC" letter-spacing="-1">lifeos-imap</text>
+  <text x="438" y="206" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="27" fill="#CBD5E1">Any IMAP mailbox in LifeOS,</text>
+  <text x="438" y="242" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="27" fill="#CBD5E1">behind the same send gate as Gmail.</text>
+
+  <text x="438" y="296" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="19" fill="#A78BFA">$ bun imap.ts list "is:unread newer_than:7d"</text>
+</svg>

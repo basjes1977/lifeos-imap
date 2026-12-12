@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1" # weekly: catches a LifeOS release that moves the contract
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests in LifeOS ${{ matrix.lifeos }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        lifeos: [v8.761.0, v10.0.215.1]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - name: Run the tests inside a clean LifeOS checkout
+        env:
+          LIFEOS_REF: ${{ matrix.lifeos }}
+        run: sh scripts/test-in-lifeos.sh

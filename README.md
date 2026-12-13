@@ -163,6 +163,14 @@ Mail is untrusted input, and a tool that can send is worth attacking. Read
 [docs/LIFEOS-INTEGRATION.md](./docs/LIFEOS-INTEGRATION.md) for what LifeOS's own guards do and do not see of this
 tool.
 
+## Related projects
+
+- [lifeos-container](https://github.com/basjes1977/lifeos-container): runs LifeOS in a Docker container you reach over
+  ssh. Its [add-on guide](https://github.com/basjes1977/lifeos-container/blob/main/docs/ADD-ONS.md#lifeos-imap)
+  installs this tool inside the container; measured on Linux amd64 against a test mail server.
+- [Commonbook](https://github.com/getcommonbook/commonbook): shows a coding agent what your repositories already hold.
+  In the same guide, a Commonbook server that indexed this repository returned it for "read mail over IMAP".
+
 ## Credits
 
 Built for [LifeOS](https://github.com/danielmiessler/LifeOS), which is Daniel Miessler's project, and shaped by its

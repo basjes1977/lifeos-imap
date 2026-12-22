@@ -170,6 +170,8 @@ tool.
   installs this tool inside the container; measured on Linux amd64 against a test mail server.
 - [Commonbook](https://github.com/getcommonbook/commonbook): shows a coding agent what your repositories already hold.
   In the same guide, a Commonbook server that indexed this repository returned it for "read mail over IMAP".
+- [lifeos-music-assistant](https://github.com/basjes1977/lifeos-music-assistant): a LifeOS skill that searches, builds
+  playlists and plays music on your speakers through Music Assistant (Apple Music, Sonos and more).
 
 ## Credits
 

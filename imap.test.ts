@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { simpleParser } from "mailparser";
 import {
-  parseQuery, tokenize, parseId, formatId, groupIds, idSpec, parseAccount, resolveAccountFile, pickWardenItem, headerMap,
+  parseQuery, tokenize, allMailFolders, newestFirst, queryArgs, usageText, type Folder, parseId, formatId, groupIds, idSpec, parseAccount, resolveAccountFile, pickWardenItem, headerMap,
   stripBcc, compose, parseCanonical, copyAddress, sendMessage, dotenvValue, wardenSessionId, readOnlyVerbRefusal, imapTlsOptions, assertWardenUrl, draftParts, assertDraftSendable, type ImapAccount,
 } from "./imap.ts";
 import { canonicalSendText } from "../gmail.ts";
@@ -38,10 +38,71 @@ describe("query language", () => {
     expect(() => parseQuery("since:23-11-2026")).toThrow(/YYYY-MM-DD/);
     expect(() => parseQuery("is:important")).toThrow(/unknown is:/);
   });
+  test("a search that names no folder looks in all of them; no terms at all is the inbox", () => {
+    expect(parseQuery("invoice").folder).toBe("all");
+    expect(parseQuery("is:unread newer_than:7d").folder).toBe("all");
+    expect(parseQuery("in:inbox invoice").folder).toBe("inbox");
+    expect(parseQuery("  ").folder).toBe("inbox");
+    expect(() => parseQuery("in:Sent in:Archive x")).toThrow(/repeats in:/);
+  });
+  test("OR joins the terms next to it; the rest stays ANDed", () => {
+    expect(parseQuery("invoice OR receipt").search).toEqual({ or: [{ text: "invoice" }, { text: "receipt" }] });
+    expect(parseQuery("is:unread from:a OR from:b OR -subject:c big news").search)
+      .toEqual({ seen: false, or: [{ from: "a" }, { from: "b" }, { not: { subject: "c" } }], text: "big news" });
+    expect(parseQuery('"annual report" OR in-depth').search).toEqual({ or: [{ text: "annual report" }, { text: "in-depth" }] });
+    expect(parseQuery("this or that").search).toEqual({ text: "this or that" });
+  });
+  test("an OR that cannot be read one way is refused", () => {
+    for (const q of ["OR a", "a OR", "OR", "a OR OR b"]) expect(() => parseQuery(q)).toThrow(/term on both sides/);
+    expect(() => parseQuery("a OR b c OR d")).toThrow(/only one OR group/);
+    expect(() => parseQuery("in:Sent OR a")).toThrow(/part of an OR/);
+    expect(() => parseQuery("a OR in:Sent")).toThrow(/part of an OR/);
+  });
+  test("operators from other languages and empty values are refused, unless quoted as text", () => {
+    expect(() => parseQuery("a AND b")).toThrow(/AND is not an operator/);
+    expect(() => parseQuery("NOT a")).toThrow(/NOT is not an operator/);
+    expect(() => parseQuery("(from:a OR from:b) is:unread")).toThrow(/grouping/);
+    expect(() => parseQuery("is:unread {a b}")).toThrow(/grouping/);
+    expect(() => parseQuery("from: is:unread")).toThrow(/from: needs a value/);
+    expect(parseQuery('"OR"').search).toEqual({ text: "OR" });
+    expect(parseQuery('"terms AND conditions"').search).toEqual({ text: "terms AND conditions" });
+    expect(parseQuery('"re: hello"').search).toEqual({ text: "re: hello" });
+    expect(parseQuery('-"two words"').search).toEqual({ not: { body: "two words" } });
+  });
+  test("a query typed without quotes is refused instead of cut short", () => {
+    expect(queryArgs(["a OR b", "20", "--snippet"], 50)).toEqual({ q: "a OR b", max: 20 });
+    expect(queryArgs(["a", "--snippet"], 50)).toEqual({ q: "a", max: 50 });
+    expect(queryArgs([], 50)).toEqual({ q: "in:inbox", max: 50 });
+    expect(() => queryArgs(["a", "OR", "b"], null)).toThrow(/quotes: "a OR b"/);
+    expect(() => queryArgs(["a", "OR", "b"], 50)).toThrow(/quotes/);
+  });
   test("tokenizer keeps quoted values whole", () => {
     expect(tokenize('subject:"a b" "c d" e')).toEqual(["subject:a b", "c d", "e"]);
     expect(tokenize('in:"Sent Items"')).toEqual(["in:Sent Items"]);
   });
+});
+
+describe("in:all", () => {
+  const f = (path: string, specialUse?: string, flags: string[] = [], delimiter = "."): Folder => ({ path, specialUse, flags, delimiter });
+  test("every folder except Trash, Junk and what is under them", () => {
+    expect(allMailFolders([f("INBOX", "\\Inbox"), f("Sent", "\\Sent"), f("Junk", "\\Junk"), f("Trash", "\\Trash"), f("Trash.old"), f("Trashy"), f("INBOX.Finance")]))
+      .toEqual(["INBOX", "Sent", "Trashy", "INBOX.Finance"]);
+  });
+  test("Trash and Junk are known by name when the server flags nothing; folders that cannot be opened are skipped", () => {
+    expect(allMailFolders([f("INBOX"), f("INBOX.Trash"), f("INBOX.Spam"), f("Shared", undefined, ["\\Noselect"]), f("Shared.team")])).toEqual(["INBOX", "Shared.team"]);
+  });
+  test("a server with an All folder is searched there only", () => {
+    expect(allMailFolders([f("INBOX"), f("[Gmail]/All Mail", "\\All", [], "/"), f("[Gmail]/Trash", "\\Trash", [], "/")])).toEqual(["[Gmail]/All Mail"]);
+  });
+  test("matches from several folders are ordered by date, not by uid", () => {
+    expect(newestFirst([{ folder: "INBOX", uid: 900, ts: 1 }, { folder: "Sent", uid: 5, ts: 3 }, { folder: "Sent", uid: 4, ts: 2 }]).map((h) => h.uid)).toEqual([5, 4, 900]);
+  });
+});
+
+test("--help prints the whole usage block and none of the code", () => {
+  const u = usageText();
+  for (const s of ["imap.ts send --to", "Query language", "A OR B", "Credential file"]) expect(u).toContain(s);
+  expect(u).not.toContain("import ");
 });
 
 describe("message ids", () => {

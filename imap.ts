@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * @version 1.0.0
+ * @version 1.1.0
  */
 // imap.ts — a generic IMAP/SMTP mailbox client for LifeOS: the counterpart of TOOLS/gmail.ts for any standards mail
 // server (poste.io, Dovecot, Fastmail, Mailcow, ...). Same verbs where IMAP has the concept, JSON/JSONL output modelled
@@ -27,7 +27,7 @@
 //   imap.ts fetchall "<q>" [max]             # fetch for every match, JSONL
 //   imap.ts body <id>                        # full body + attachment list (to/cc/messageId/references, authResults)
 //   imap.ts attach <id> [outdir]             # list, or download every attachment
-//   imap.ts thread <id>                      # every message in the conversation (INBOX + Sent + own folder)
+//   imap.ts thread <id>                      # every message in the conversation (every folder but Trash and Junk)
 //   imap.ts sent-meta [max]                  # JSONL: Sent-folder id, ts, to, cc, bcc, subject
 //   imap.ts drafts [list|get <id>]
 // Write (ids comma-separated; ids from several folders are grouped per folder):
@@ -41,11 +41,13 @@
 //                [--cc ADDR] [--bcc ADDR] [--from ADDR] [--reply-to ADDR] [--reply-to-id ID] [--dry-run] [--no-save-sent]
 //
 // Query language (a small Gmail-like subset, ANDed; prefix a term with - to negate it):
-//   in:<folder|inbox|sent|drafts|trash|spam|junk|archive>   default in:inbox
+//   in:<folder|all|inbox|sent|drafts|trash|spam|junk|archive>   default in:all (every folder but Trash and Junk);
+//                                                           a query with no terms at all lists the inbox
+//   A OR B [OR C]   one group of alternatives, binding tighter than AND: is:unread from:a OR from:b
 //   from: to: cc: bcc: subject: body: text:  "quoted values" allowed
 //   since:/after:YYYY-MM-DD  before:YYYY-MM-DD  on:YYYY-MM-DD  newer_than:<N>d  older_than:<N>d
 //   is:unread is:read is:starred is:flagged is:answered is:draft   larger:<N>[k|m] smaller:<N>[k|m]
-//   msgid:<message-id>   header:<Name>=<value>   bare words → full-text search
+//   msgid:<message-id>   header:<Name>=<value>   bare words → full-text search (as one phrase)
 //
 // Credential file (0600, refused when group/world readable):
 //   { "user": "me@example.org",
@@ -261,7 +263,7 @@ async function imap(): Promise<ImapFlow> {
     ...(imapTlsOptions(a.imap)),
     auth: { user: a.user, pass: await password() },
     logger: false, tls: { rejectUnauthorized: true, servername: a.imap.host },
-    clientInfo: { name: "lifeos-imap", version: "1.0.0" },
+    clientInfo: { name: "lifeos-imap", version: "1.1.0" },
   });
   c.on("error", () => { /* surfaced through the failing command */ });
   await c.connect();
@@ -269,7 +271,7 @@ async function imap(): Promise<ImapFlow> {
 }
 async function closeImap(): Promise<void> { if (clientCache) { try { await clientCache.logout(); } catch { /* already gone */ } clientCache = null; } }
 
-type Folder = { path: string; specialUse?: string; delimiter?: string; flags: string[]; messages?: number; unseen?: number };
+export type Folder = { path: string; specialUse?: string; delimiter?: string; flags: string[]; messages?: number; unseen?: number };
 let folderCache: Folder[] | null = null;
 async function folders(withStatus = false): Promise<Folder[]> {
   if (folderCache && !withStatus) return folderCache;
@@ -289,6 +291,23 @@ const SPECIAL: Record<string, { use: string; names: string[] }> = {
   archive: { use: "\\Archive", names: ["Archive", "Archives", "INBOX.Archive"] },
 };
 
+/** The folder behind a special-use alias: the server's own flag first, then a usual name. */
+function specialFolder(all: readonly Folder[], alias: string): Folder | undefined {
+  const sp = SPECIAL[alias]!;
+  return all.find((f) => f.specialUse === sp.use) ?? all.find((f) => sp.names.some((n) => n.toLowerCase() === f.path.toLowerCase()));
+}
+
+/** What in:all covers: every folder that can be opened, except Trash and Junk and whatever sits under them. A server
+ *  with an \\All folder (Gmail) already keeps that set in one place, and searching it alone avoids counting twice. */
+export function allMailFolders(all: readonly Folder[]): string[] {
+  const whole = all.find((f) => f.specialUse === "\\All");
+  if (whole) return [whole.path];
+  const out = ["trash", "junk"].map((a) => specialFolder(all, a)).filter((f): f is Folder => !!f);
+  const excluded = (p: string) => out.some((x) => p === x.path || (x.delimiter ? p.startsWith(x.path + x.delimiter) : false));
+  const closed = (f: Folder) => f.flags.some((x) => /^\\(noselect|nonexistent)$/i.test(x));
+  return all.filter((f) => !closed(f) && !excluded(f.path)).map((f) => f.path);
+}
+
 /** A query folder name to a real path: inbox, a special-use alias, or an existing folder (case-insensitive). */
 async function folderPath(spec: string): Promise<string> {
   const s = spec.trim();
@@ -296,7 +315,7 @@ async function folderPath(spec: string): Promise<string> {
   const all = await folders();
   const sp = SPECIAL[s.toLowerCase()];
   if (sp) {
-    const hit = all.find((f) => f.specialUse === sp.use) ?? all.find((f) => sp.names.some((n) => n.toLowerCase() === f.path.toLowerCase()));
+    const hit = specialFolder(all, s.toLowerCase());
     if (!hit) throw new Error(`this server has no ${s} folder; create one with: imap.ts folders create <name>`);
     return hit.path;
   }
@@ -343,13 +362,20 @@ export function groupIds(spec: string | undefined): Map<string, number[]> {
 // ── query language ─────────────────────────────────────────────────────────────────────────────────────────────────
 export type ParsedQuery = { folder: string; search: Record<string, any> };
 
-export function tokenize(q: string): string[] {
-  const out: string[] = [];
-  const re = /(-?[A-Za-z_]+:)?"((?:[^"\\]|\\.)*)"|\S+/g;
+/** `literal`: a quoted value with no operator in front, so its content is text whatever it looks like ("OR", "a:b"). */
+type Token = { text: string; literal: boolean; neg: boolean };
+function lex(q: string): Token[] {
+  const out: Token[] = [];
+  const re = /(-?)([A-Za-z_]+:)?"((?:[^"\\]|\\.)*)"|\S+/g;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(q))) out.push(m[1] !== undefined || m[0].startsWith('"') ? `${m[1] ?? ""}${m[2]!.replace(/\\(.)/g, "$1")}` : m[0]);
+  while ((m = re.exec(q))) {
+    if (m[3] !== undefined) { out.push({ text: `${m[2] ?? ""}${m[3].replace(/\\(.)/g, "$1")}`, literal: m[2] === undefined, neg: m[1] === "-" }); continue; }
+    const neg = m[0].startsWith("-") && m[0].length > 1;
+    out.push({ text: neg ? m[0].slice(1) : m[0], literal: false, neg });
+  }
   return out;
 }
+export function tokenize(q: string): string[] { return lex(q).map((t) => (t.neg ? "-" : "") + t.text); }
 
 function day(v: string, what: string): Date {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Error(`${what} needs YYYY-MM-DD, got "${v}"`);
@@ -361,20 +387,49 @@ function bytes(v: string): number {
   return Number(m[1]) * (m[2]!.toLowerCase() === "k" ? 1024 : m[2]!.toLowerCase() === "m" ? 1024 * 1024 : 1);
 }
 
-/** The query text to a folder plus an imapflow search object. Unknown operators are refused, never searched as text. */
+/** The query text to a folder plus an imapflow search object. What the language does not have (an unknown operator,
+ *  AND, NOT, parentheses, an empty value) is refused, never searched as text or dropped. */
 export function parseQuery(q: string, now = new Date()): ParsedQuery {
-  let folder = "inbox";
+  let folder: string | null = null;
   const and: Record<string, any>[] = [];
   const text: string[] = [];
-  for (const tok of tokenize(q ?? "")) {
-    const neg = tok.startsWith("-") && tok.length > 1;
-    const t = neg ? tok.slice(1) : tok;
-    const m = /^([A-Za-z_]+):(.*)$/s.exec(t);
+  // A OR B OR C collects into one group; `orNext` is set right after an OR, while its right-hand term is awaited.
+  const toks = lex(q ?? "");
+  const isOr = (t: Token | undefined) => !!t && !t.literal && !t.neg && t.text === "OR";
+  let group: Record<string, any>[] | null = null;
+  let orNext = false;
+  const add = (c: Record<string, any>, before: boolean) => {
+    if (before && !orNext) {
+      if (group) throw new Error("only one OR group per query (a OR b OR c)");
+      group = [];
+    }
+    if (before || orNext) { group!.push(c); orNext = false; } else and.push(c);
+  };
+  for (const [i, tok] of toks.entries()) {
+    const { neg, text: t } = tok;
+    if (isOr(tok)) {
+      if (i === 0 || i === toks.length - 1 || isOr(toks[i - 1])) throw new Error('OR needs a term on both sides; to search for the word itself, quote it: "OR"');
+      orNext = true; continue;
+    }
+    const inOr = isOr(toks[i + 1]);
+    if (!tok.literal && (t === "AND" || t === "NOT")) throw new Error(`${t} is not an operator here (terms are already ANDed, - negates one); to search for the word itself, quote it: "${t}"`);
+    if (!tok.literal && /^[({]/.test(t)) throw new Error(`grouping with ${t[0]} is not supported; OR binds the terms next to it. To search for that text, quote it`);
+    const m = tok.literal ? null : /^([A-Za-z_]+):(.*)$/s.exec(t);
     let c: Record<string, any> | null = null;
-    if (!m) { if (neg) c = { not: { body: t } }; else text.push(t); continue; }
+    if (!m) {
+      if (!t) throw new Error("empty search term");
+      if (neg) add({ not: { body: t } }, inOr); else if (inOr || orNext) add({ text: t }, inOr); else text.push(t);
+      continue;
+    }
     const [, op, v] = [m[0], m[1]!.toLowerCase(), m[2]!];
+    // imapflow drops a term with an empty value, which would widen the search to everything the other terms match.
+    if (!v) throw new Error(`${op}: needs a value`);
     switch (op) {
-      case "in": if (neg) throw new Error("-in: is not supported"); folder = v; continue;
+      case "in": 
+        if (neg) throw new Error("-in: is not supported");
+        if (inOr || orNext) throw new Error("in: cannot be part of an OR; use in:all, or one search per folder");
+        if (folder !== null) throw new Error("the query repeats in:; use one folder, or in:all");
+        folder = v; continue;
       case "from": case "to": case "cc": case "bcc": case "subject": case "body": c = { [op]: v }; break;
       case "text": c = { text: v }; break;
       case "since": case "after": c = { since: day(v, op) }; break;
@@ -399,8 +454,9 @@ export function parseQuery(q: string, now = new Date()): ParsedQuery {
       }
       default: throw new Error(`unknown search operator "${op}:" (see imap.ts header)`);
     }
-    and.push(neg ? { not: c } : c);
+    add(neg ? { not: c } : c, inOr);
   }
+  if (group) and.push({ or: group });
   if (text.length) and.push({ text: text.join(" ") });
   // imapflow ANDs every key of one search object, so each key can appear once. header: terms merge (each header name
   // is its own key inside); any other repeated term, or a second negation, is refused rather than silently dropped.
@@ -415,8 +471,10 @@ export function parseQuery(q: string, now = new Date()): ParsedQuery {
     if (k in search) throw new Error(k === "not" ? "only one negated term per query" : `the query repeats "${k}"; use one ${k} term`);
     Object.assign(search, c);
   }
-  if (!Object.keys(search).length) search.all = true;
-  return { folder, search };
+  const any = Object.keys(search).length > 0;
+  if (!any) search.all = true;
+  // Server-side filters file mail into folders, so a search that names no folder looks everywhere. No terms: the inbox.
+  return { folder: folder ?? (any ? "all" : "inbox"), search };
 }
 
 // ── message projections ────────────────────────────────────────────────────────────────────────────────────────────
@@ -481,22 +539,53 @@ async function body(id: string) {
   return { parsed: p, raw: r.raw, view: await projectParsed(id, p, r.raw, { folder: r.folder, uid: r.uid, uidValidity: r.uidValidity, flags: r.flags }) };
 }
 
-async function searchUids(q: string, max: number): Promise<{ folder: string; uids: number[]; uidValidity: string }> {
+/** UID SEARCH in the selected folder. imapflow answers `false` when the server refuses a search; that is an error
+ *  here, because an empty result would read as "no such mail". */
+async function uidSearch(c: ImapFlow, folder: string, search: Record<string, any>): Promise<number[]> {
+  const found = await c.search(search, { uid: true });
+  if (!Array.isArray(found)) throw new Error(`the server refused this search in ${folder}`);
+  return found as number[];
+}
+
+type Hit = { folder: string; uid: number };
+const chunks = <T>(l: T[], n: number): T[][] => Array.from({ length: Math.ceil(l.length / n) }, (_, i) => l.slice(i * n, (i + 1) * n));
+
+async function searchFolders(q: string): Promise<{ folder: string; uids: number[] }[]> {
   const pq = parseQuery(q);
-  const folder = await folderPath(pq.folder);
-  return inFolder(folder, false, async (c, uidValidity) => {
-    const found = ((await c.search(pq.search, { uid: true })) || []) as number[];
-    return { folder, uidValidity, uids: found.sort((a, b) => b - a).slice(0, max) };
+  const places = pq.folder.toLowerCase() === "all" ? allMailFolders(await folders()) : [await folderPath(pq.folder)];
+  const out: { folder: string; uids: number[] }[] = [];
+  for (const folder of places) {
+    const uids = await inFolder(folder, false, (c) => uidSearch(c, folder, pq.search));
+    if (uids.length) out.push({ folder, uids });
+  }
+  return out;
+}
+
+/** The newest `max` matches. Within one folder that is UID order; UIDs of different folders say nothing about each
+ *  other, so matches from several folders are ordered by the date the server received them. */
+async function searchHits(q: string, max: number): Promise<Hit[]> {
+  const found = await searchFolders(q);
+  if (found.length <= 1) return (found[0]?.uids ?? []).sort((a, b) => b - a).slice(0, max).map((uid) => ({ folder: found[0]!.folder, uid }));
+  const dated: (Hit & { ts: number })[] = [];
+  for (const { folder, uids } of found) await inFolder(folder, false, async (c) => {
+    for (const part of chunks(uids, 1000)) for await (const m of c.fetch(part.join(","), { uid: true, internalDate: true }, { uid: true })) {
+      dated.push({ folder, uid: m.uid, ts: new Date((m as any).internalDate ?? 0).getTime() || 0 });
+    }
   });
+  return newestFirst(dated).slice(0, max).map(({ folder, uid }) => ({ folder, uid }));
+}
+export function newestFirst<T extends Hit & { ts: number }>(l: readonly T[]): T[] {
+  return [...l].sort((a, b) => b.ts - a.ts || a.folder.localeCompare(b.folder) || b.uid - a.uid);
 }
 
 const LIST_HEADERS = ["authentication-results", "list-id", "list-unsubscribe"];
 
 async function listRows(q: string, max: number, snippet: boolean): Promise<any[]> {
-  const { folder, uids, uidValidity } = await searchUids(q, max);
-  if (!uids.length) return [];
-  return inFolder(folder, false, async (c) => {
-    const rows: any[] = [];
+  const hits = await searchHits(q, max);
+  const perFolder = new Map<string, number[]>();
+  for (const h of hits) (perFolder.get(h.folder) ?? perFolder.set(h.folder, []).get(h.folder)!).push(h.uid);
+  const rows = new Map<string, any>();
+  for (const [folder, uids] of perFolder) await inFolder(folder, false, async (c, uidValidity) => {
     for await (const m of c.fetch(uids.join(","), { uid: true, envelope: true, flags: true, internalDate: true, size: true, headers: LIST_HEADERS, ...(snippet ? { source: { start: 0, maxLength: 16384 } } : {}) } as any, { uid: true })) {
       const e: any = (m as any).envelope ?? {};
       const hm = headerMap((m as any).headers);
@@ -504,15 +593,16 @@ async function listRows(q: string, max: number, snippet: boolean): Promise<any[]
       if (snippet && (m as any).source) {
         try { const p = await simpleParser((m as any).source); snip = (p.text || htmlToText(typeof p.html === "string" ? p.html : "")).replace(/\s+/g, " ").trim().slice(0, 160); } catch { snip = ""; }
       }
-      rows.push({
-        id: formatId(m.uid, folder), folder, uid: m.uid, uidValidity, flags: [...((m as any).flags ?? [])],
+      const id = formatId(m.uid, folder);
+      rows.set(id, {
+        id, folder, uid: m.uid, uidValidity, flags: [...((m as any).flags ?? [])],
         messageId: e.messageId ?? "", from: addrs(e.from), to: addrs(e.to), subject: e.subject ?? "",
         date: iso(e.date) || iso((m as any).internalDate), size: (m as any).size ?? 0,
         ...(snippet ? { snippet: snip } : {}), authResults: hm.get("authentication-results") ?? [],
       });
     }
-    return rows.sort((a, b) => b.uid - a.uid);
   });
+  return hits.map((h) => rows.get(formatId(h.uid, h.folder))).filter(Boolean);
 }
 
 async function fetchMin(id: string) {
@@ -525,19 +615,18 @@ async function fetchMin(id: string) {
   });
 }
 
-/** The conversation around one message: every message in INBOX, Sent and its own folder sharing its thread root. */
+/** The conversation around one message: every message sharing its thread root, in every folder but Trash and Junk, plus its own. */
 async function thread(id: string) {
   const { view } = await body(id);
   const refs = String(view.references).split(/\s+/).filter(Boolean);
   const root = refs[0] || view.inReplyTo || view.messageId;
   if (!root) return { id, messages: [view] };
-  const places = new Set<string>([parseId(id).folder, "INBOX"]);
-  try { places.add(await folderPath("sent")); } catch { /* no Sent folder */ }
+  const places = new Set<string>([parseId(id).folder, ...allMailFolders(await folders())]);
   const seen = new Set<string>();
   const out: any[] = [];
   for (const folder of places) {
     await inFolder(folder, false, async (c) => {
-      const uids = ((await c.search({ or: [{ header: { "message-id": root } }, { header: { references: root } }, { header: { "in-reply-to": root } }] }, { uid: true })) || []) as number[];
+      const uids = await uidSearch(c, folder, { or: [{ header: { "message-id": root } }, { header: { references: root } }, { header: { "in-reply-to": root } }] });
       if (!uids.length) return;
       for await (const m of c.fetch(uids.join(","), { uid: true, envelope: true, flags: true }, { uid: true })) {
         const e: any = (m as any).envelope ?? {};
@@ -905,11 +994,26 @@ async function sendInputs(argv: string[]) {
 
 const flagArg = (argv: string[], name: string) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
 const maxArg = (v: string | undefined, d: number) => { if (v === undefined || v.startsWith("--")) return d; const n = parseInt(v, 10); if (!Number.isInteger(n) || n < 1) throw new Error(`bad max "${v}"`); return n; };
+/** The query and max of a search command. A query typed without quotes arrives as several arguments; running only its
+ *  first word would look like an answer, so that refuses. */
+export function queryArgs(args: readonly string[], maxDefault: number | null): { q: string; max: number } {
+  const pos = args.filter((a) => a !== "--snippet");
+  if (pos.length > (maxDefault === null ? 1 : 2)) throw new Error(`too many arguments; put the whole query in quotes: "${pos.join(" ")}"`);
+  return { q: pos[0] ?? "in:inbox", max: maxDefault === null ? Number.MAX_SAFE_INTEGER : maxArg(pos[1], maxDefault) };
+}
+/** The usage text is the comment block at the top of this file, so there is one copy of it. */
+export function usageText(source = readFileSync(import.meta.path, "utf8")): string {
+  const lines = source.split("\n");
+  const from = lines.findIndex((l) => l.startsWith("// imap.ts"));
+  const to = lines.findIndex((l, i) => i > from && !l.startsWith("//"));
+  return lines.slice(from, to).map((l) => l.replace(/^\/\/ ?/, "")).join("\n");
+}
 const jsonl = (rows: any[]) => { for (const r of rows) console.log(JSON.stringify(r)); };
 
 const [cmd, ...args] = ARGV;
 if (import.meta.main) (async () => {
   try {
+    if (cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(usageText()); return; }
     const refusal = readOnlyVerbRefusal(cmd, args);
     if (refusal) throw new Error(refusal);
     if (cmd === "profile") {
@@ -926,13 +1030,13 @@ if (import.meta.main) (async () => {
         console.log(JSON.stringify({ created: r?.path ?? args[1] }));
       } else jsonl(await folders(true));
     } else if (cmd === "count") {
-      const { uids } = await searchUids(args[0] ?? "in:inbox", Number.MAX_SAFE_INTEGER);
-      console.log(uids.length);
+      console.log((await searchFolders(queryArgs(args, null).q)).reduce((n, f) => n + f.uids.length, 0));
     } else if (cmd === "ids") {
-      const { folder, uids } = await searchUids(args[0] ?? "in:inbox", maxArg(args[1], 500));
-      console.log(uids.map((u) => formatId(u, folder)).join("\n"));
+      const { q, max } = queryArgs(args, 500);
+      console.log((await searchHits(q, max)).map((h) => formatId(h.uid, h.folder)).join("\n"));
     } else if (cmd === "list" || cmd === "threads") {
-      jsonl(await listRows(args[0] ?? "in:inbox", maxArg(args[1], 50), args.includes("--snippet")));
+      const { q, max } = queryArgs(args, 50);
+      jsonl(await listRows(q, max, args.includes("--snippet")));
     } else if (cmd === "fetch") {
       if (!args[0]) throw new Error("usage: imap.ts fetch <id>");
       console.log(JSON.stringify(await fetchMin(args[0]), null, 2));
@@ -941,8 +1045,8 @@ if (import.meta.main) (async () => {
       const { view } = await body(args[0]);
       console.log(JSON.stringify({ id: view.id, from: view.from, subject: view.subject, date: view.date, body: view.body }, null, 2));
     } else if (cmd === "fetchall") {
-      const { folder, uids } = await searchUids(args[0] ?? "in:inbox", maxArg(args[1], 500));
-      for (const u of uids) { try { console.log(JSON.stringify(await fetchMin(formatId(u, folder)))); } catch (e: any) { console.log(JSON.stringify({ id: formatId(u, folder), error: String(e.message).slice(0, 160) })); } }
+      const { q, max } = queryArgs(args, 500);
+      for (const { uid: u, folder } of await searchHits(q, max)) { try { console.log(JSON.stringify(await fetchMin(formatId(u, folder)))); } catch (e: any) { console.log(JSON.stringify({ id: formatId(u, folder), error: String(e.message).slice(0, 160) })); } }
     } else if (cmd === "body") {
       if (!args[0]) throw new Error("usage: imap.ts body <id>");
       console.log(JSON.stringify((await body(args[0])).view, null, 2));
@@ -967,7 +1071,7 @@ if (import.meta.main) (async () => {
     } else if (cmd === "sent-meta") {
       const max = maxArg(args[0], 500);
       const sent = await folderPath("sent");
-      const { uids } = await searchUids(`in:"${sent}"`, max);
+      const uids = (await searchHits(`in:"${sent}"`, max)).map((h) => h.uid);
       if (uids.length) await inFolder(sent, false, async (c) => {
         for await (const m of c.fetch(uids.join(","), { uid: true, envelope: true, internalDate: true }, { uid: true })) {
           const e: any = (m as any).envelope ?? {};
@@ -1009,8 +1113,7 @@ if (import.meta.main) (async () => {
     } else if (cmd === "send") {
       console.log(JSON.stringify(await sendMessage(await sendInputs(args)), null, 2));
     } else {
-      console.log("usage: imap.ts [--account <name>] profile|folders|count|ids|list|fetch|fetchfull|fetchall|body|attach|thread|sent-meta|drafts|read|unread|star|unstar|answered|archive|inbox|spam|unspam|trash|untrash|move|send ... (see header)");
-      process.exitCode = 1;
+      throw new Error(`${cmd ? `unknown command "${cmd}"` : "no command"}; see: imap.ts --help`);
     }
   } catch (e: any) {
     console.error(`ERR: ${e.message}`);

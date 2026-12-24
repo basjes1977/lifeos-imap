@@ -15,7 +15,7 @@ cd ~/.claude/LIFEOS/TOOLS
 git clone https://github.com/basjes1977/lifeos-imap.git Imap
 cd Imap
 bun install --frozen-lockfile
-bun test imap.test.ts          # 33 tests, no mail server needed
+bun test imap.test.ts          # 43 tests, no mail server needed
 ```
 
 A LifeOS update only overwrites files the release ships, so this directory survives updates. Later:

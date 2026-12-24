@@ -91,12 +91,12 @@ Reads open the folder read-only (IMAP `EXAMINE` plus `BODY.PEEK`), so reading ne
 | `profile` | `profile` | account, server ID, capabilities, special folders, quota |
 | `folders` · `folders create <path>` | `labels` | JSONL: path, specialUse, messages, unseen |
 | `count "<q>"` | `count` | exact count, not an estimate |
-| `ids "<q>" [max]` | `ids` | ids, newest first |
+| `ids "<q>" [max]` | `ids` | ids, newest first (across folders: by the date the server received them) |
 | `list "<q>" [max] [--snippet]` | `list` | JSONL: id, folder, uid, uidValidity, flags, messageId, from, to, subject, date, size, authResults |
 | `fetch <id>` · `fetchfull <id>` · `fetchall "<q>" [max]` | same | `fetch`: id, from, subject, date, list_id, list_unsubscribe. `fetchfull`: id, from, subject, date, body. `fetchall`: `fetch` for every match, JSONL |
 | `body <id>` | `body` | headers, textRaw, htmlRaw, body, attachments, listId, listUnsubscribe, authResults |
 | `attach <id> [outdir]` | `attach` | list, or save every attachment (`0600`) |
-| `thread <id>` | `thread` | messages sharing the thread root (References/In-Reply-To), across INBOX, Sent and the message's own folder |
+| `thread <id>` | `thread` | messages sharing the thread root (References/In-Reply-To), across every folder but Trash and Junk, plus the message's own folder |
 | `sent-meta [max]` | `sent-meta` | JSONL of the Sent folder for the People backfill |
 | `read` `unread` `star` `unstar` `answered <ids>` | label shortcuts | flag changes |
 | `archive` `inbox` `spam` `unspam` `trash` `untrash <ids>` · `move <ids> --to <folder>` | label moves | moves, with the old→new id map |
@@ -140,15 +140,28 @@ needs an IMAP branch.
 A Gmail-like subset. Terms are ANDed. Prefix one term with `-` to negate it.
 
 ```
-in:<folder|alias>            default in:inbox
+in:<folder|alias>            in:all = every folder but Trash and Junk (the default)
+from:a OR from:b             one group of alternatives
 from: to: cc: bcc: subject: body: text:      values may be "quoted"
 since:YYYY-MM-DD  after:  before:  on:  newer_than:7d  older_than:30d
 is:unread is:read is:starred is:flagged is:answered is:draft
 larger:2m smaller:100k   msgid:<id@host>   header:List-Id=<x.y>   bare words = full text
 ```
 
-Unknown operators, a repeated term (`from:a from:b`) and a second negation are refused, not guessed. There is no `OR`
-and no Gmail `label:` or `category:`. IMAP date search is by day, in the server's view of the date.
+**Where it looks.** A search that names no folder covers every folder except Trash and Junk (and folders under them), so
+mail that a server-side filter moved is found too. Sent and Drafts are included. Use `in:inbox` for the inbox alone. A
+command with no query, or an empty one, lists the inbox. A copy of one message in two folders counts twice. On a server
+with an `\All` folder, such as Gmail's All Mail, `in:all` searches that folder.
+
+**OR.** Uppercase `OR` joins the terms on either side of it and binds tighter than the implied AND:
+`is:unread from:a OR from:b` means unread, and from a or b. One group per query, of any length (`a OR b OR c`).
+`in:` cannot be part of it.
+
+**Bare words** next to each other are searched as one phrase: `annual report` finds that exact text.
+
+**Refused, not guessed:** unknown operators, a repeated term (`from:a from:b`), a second negation, an empty value
+(`from:`), `AND`, `NOT`, parentheses and braces, a query split over several arguments, and a search the server rejects.
+Quote a word to search for it as text: `"OR"`. There is no Gmail `label:` or `category:`. IMAP date search is by day, in the server's view of the date.
 
 ## Sending
 

@@ -91,12 +91,12 @@ Reads open the folder read-only (IMAP `EXAMINE` plus `BODY.PEEK`), so reading ne
 | `profile` | `profile` | account, server ID, capabilities, special folders, quota |
 | `folders` · `folders create <path>` | `labels` | JSONL: path, specialUse, messages, unseen |
 | `count "<q>"` | `count` | exact count, not an estimate |
-| `ids "<q>" [max]` | `ids` | ids, newest first (across folders: by the date the server received them) |
+| `ids "<q>" [max]` | `ids` | ids, newest first; with several folders, sorted by the date the server received the message |
 | `list "<q>" [max] [--snippet]` | `list` | JSONL: id, folder, uid, uidValidity, flags, messageId, from, to, subject, date, size, authResults |
 | `fetch <id>` · `fetchfull <id>` · `fetchall "<q>" [max]` | same | `fetch`: id, from, subject, date, list_id, list_unsubscribe. `fetchfull`: id, from, subject, date, body. `fetchall`: `fetch` for every match, JSONL |
 | `body <id>` | `body` | headers, textRaw, htmlRaw, body, attachments, listId, listUnsubscribe, authResults |
 | `attach <id> [outdir]` | `attach` | list, or save every attachment (`0600`) |
-| `thread <id>` | `thread` | messages sharing the thread root (References/In-Reply-To), across every folder but Trash and Junk, plus the message's own folder |
+| `thread <id>` | `thread` | messages sharing the thread root (References/In-Reply-To), in all folders except Trash and Junk, and in the message's own folder |
 | `sent-meta [max]` | `sent-meta` | JSONL of the Sent folder for the People backfill |
 | `read` `unread` `star` `unstar` `answered <ids>` | label shortcuts | flag changes |
 | `archive` `inbox` `spam` `unspam` `trash` `untrash <ids>` · `move <ids> --to <folder>` | label moves | moves, with the old→new id map |
@@ -140,7 +140,7 @@ needs an IMAP branch.
 A Gmail-like subset. Terms are ANDed. Prefix one term with `-` to negate it.
 
 ```
-in:<folder|alias>            in:all = every folder but Trash and Junk (the default)
+in:<folder|alias>            in:all = all folders except Trash and Junk (the default)
 from:a OR from:b             one group of alternatives
 from: to: cc: bcc: subject: body: text:      values may be "quoted"
 since:YYYY-MM-DD  after:  before:  on:  newer_than:7d  older_than:30d
@@ -148,20 +148,37 @@ is:unread is:read is:starred is:flagged is:answered is:draft
 larger:2m smaller:100k   msgid:<id@host>   header:List-Id=<x.y>   bare words = full text
 ```
 
-**Where it looks.** A search that names no folder covers every folder except Trash and Junk (and folders under them), so
-mail that a server-side filter moved is found too. Sent and Drafts are included. Use `in:inbox` for the inbox alone. A
-command with no query, or an empty one, lists the inbox. A copy of one message in two folders counts twice. On a server
-with an `\All` folder, such as Gmail's All Mail, `in:all` searches that folder.
+### Which folders are searched
 
-**OR.** Uppercase `OR` joins the terms on either side of it and binds tighter than the implied AND:
-`is:unread from:a OR from:b` means unread, and from a or b. One group per query, of any length (`a OR b OR c`).
-`in:` cannot be part of it.
+If you do not name a folder, the search covers all of them except Trash and Junk and the folders under those. This way
+you also find mail that a filter on the server has moved out of the inbox. Sent and Drafts are included. Use
+`in:inbox` to search only the inbox. Without any search terms, as in `list "" 5`, you get the inbox.
 
-**Bare words** next to each other are searched as one phrase: `annual report` finds that exact text.
+A message that has a copy in two folders is counted twice. If the server has an `\All` folder, such as All Mail in
+Gmail, `in:all` searches only that folder.
 
-**Refused, not guessed:** unknown operators, a repeated term (`from:a from:b`), a second negation, an empty value
-(`from:`), `AND`, `NOT`, parentheses and braces, a query split over several arguments, and a search the server rejects.
-Quote a word to search for it as text: `"OR"`. There is no Gmail `label:` or `category:`. IMAP date search is by day, in the server's view of the date.
+### OR
+
+`OR`, in capitals, applies to the terms directly before and after it. `is:unread from:a OR from:b` finds unread mail
+from a or from b. You can use more than two alternatives (`a OR b OR c`), but only one such group per query, and `in:`
+cannot be one of them.
+
+### What is refused
+
+Bare words next to each other are searched as one phrase, so `annual report` finds that exact text.
+
+You get an error instead of a wrong answer for:
+
+- an unknown operator, including Gmail's `label:` and `category:`
+- a repeated term (`from:a from:b`) or a second negation
+- a term without a value (`from:`)
+- `AND`, `NOT`, parentheses and braces
+- a query that is not in quotes and so arrives as several arguments
+- a search that the server rejects
+
+To search for such a word as text, put it in quotes: `"OR"`.
+
+Searching by date works per day, and the server decides which day a message belongs to.
 
 ## Sending
 

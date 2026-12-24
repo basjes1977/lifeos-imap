@@ -62,7 +62,8 @@ the point: the body held a private key, the gate saw it in the exact bytes, and 
 
 - **Read without side effects.** Every read opens the folder read-only, so nothing is ever marked as read.
 - **A Gmail-like search language.** `from:`, `subject:`, `since:`, `newer_than:7d`, `is:unread`, `in:<folder>`,
-  `a OR b`, and one `-negation`. A search covers every folder but Trash and Junk unless you name one. Anything it does not understand is refused, never guessed.
+  `a OR b`, and one `-negation`. It searches all folders except Trash and Junk, unless you name one. Anything it does
+  not understand is refused, never guessed.
 - **JSON and JSONL output modelled on `gmail.ts`.** The everyday verbs match; the fields differ where IMAP differs (a folder
   and a UID where Gmail has labels and a thread id). The differences are listed in the reference.
 - **Flags, moves, folders and drafts**, across folders in one command. Every id is acted on or the whole command
@@ -96,7 +97,8 @@ bun imap.ts body 4521@INBOX                           # one message, with attach
 bun imap.ts send --to ada@example.net --subject "Hi" --body-file body.txt --dry-run
 ```
 
-Every command and option: **[docs/REFERENCE.md](./docs/REFERENCE.md)**.
+Every command and option: **[docs/REFERENCE.md](./docs/REFERENCE.md)**, or run `bun imap.ts --help`. What changed per
+version: [CHANGELOG.md](./CHANGELOG.md).
 
 ## How a send works
 
@@ -149,8 +151,8 @@ bun test imap.test.ts            # inside a LifeOS install
 sh scripts/test-in-lifeos.sh     # anywhere: fetches a clean LifeOS release and runs the tests in it
 ```
 
-43 tests, no mail server needed. They cover the query language, which folders a search covers, id lists, account parsing, password-source choice,
-header handling, Bcc stripping, the composition round trip, the read-only switches, the STARTTLS option, which MIME
+43 tests, no mail server needed. They cover the query language, the choice of folders, id lists, account parsing,
+password-source choice, header handling, Bcc stripping, the composition round trip, the read-only switches, the STARTTLS option, which MIME
 parts of a draft reach the proof, and `send` through the **real** SendGate: a clean message passes, a private key is
 blocked, the read-only switches refuse, malformed recipients refuse. Only the SMTP submit and the Sent append are
 replaced. `drafts send` shares that gate call but has no end-to-end test yet, since it needs a server to read the

@@ -64,7 +64,7 @@ The gate also proofs the bytes of every attachment, but these rules stop the com
 ## Optional: the ledger row
 
 If a later LifeOS release reads the overlay again, this row labels the tool's sends as outbound in the security
-ledger. It is harmless to add now and does nothing in 8.761.0 or 10.0.215.1.
+ledger. It is harmless to add now and does nothing in 8.761.0, 10.0.215.1 or 10.0.311.1.
 
 ```json
 {

@@ -11,7 +11,7 @@
 # Needs: git, bun, tar, network access to github.com and the npm registry.
 set -eu
 
-LIFEOS_REF="${LIFEOS_REF:-v10.0.215.1}"
+LIFEOS_REF="${LIFEOS_REF:-v10.0.311.1}"
 LIFEOS_REPO="${LIFEOS_REPO:-https://github.com/danielmiessler/LifeOS.git}"
 
 here="$(cd "$(dirname "$0")/.." && pwd)"

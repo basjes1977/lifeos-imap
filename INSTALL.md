@@ -3,7 +3,7 @@
 `imap.ts` is not a standalone program. It lives inside a [LifeOS](https://github.com/danielmiessler/LifeOS) install and
 imports that install's send gate and mail helpers. You need LifeOS and [Bun](https://bun.sh) first.
 
-Tested against LifeOS **8.761.0** and **10.0.215.1**.
+Tested against LifeOS **8.761.0**, **10.0.215.1** and **10.0.311.1**.
 
 ## 1. Put it in place
 

@@ -9,7 +9,7 @@
 [![CI](https://github.com/basjes1977/lifeos-imap/actions/workflows/ci.yml/badge.svg)](https://github.com/basjes1977/lifeos-imap/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/basjes1977/lifeos-imap?style=flat&label=License&color=60A5FA)](./LICENSE)
 [![For LifeOS](https://img.shields.io/badge/for-LifeOS-8B5CF6?style=flat)](https://github.com/danielmiessler/LifeOS)
-[![Tested with](https://img.shields.io/badge/LifeOS-8.761.0_%7C_10.0.215.1-22C55E?style=flat)](./.github/workflows/ci.yml)
+[![Tested with](https://img.shields.io/badge/LifeOS-8.761.0_%7C_10.0.215.1_%7C_10.0.311.1-22C55E?style=flat)](./.github/workflows/ci.yml)
 [![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Bun](https://img.shields.io/badge/Bun-14151A?style=flat&logo=bun&logoColor=white)](https://bun.sh)
 [![Buy me a coffee](https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=flat&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/basjes)
@@ -137,7 +137,7 @@ it (10 and later); the parser has no such tripwire.
 
 | | |
 |---|---|
-| **LifeOS** | 8.761.0 and 10.0.215.1. CI runs the tests inside a clean checkout of each, on every push and weekly. |
+| **LifeOS** | 8.761.0, 10.0.215.1 and 10.0.311.1. CI runs the tests inside a clean checkout of each, on every push and weekly. |
 | **Servers** | Any IMAP4rev1 server with SMTP submission. Verified live against poste.io (Dovecot). |
 | **Runtime** | Bun. Three pinned dependencies: `imapflow`, `mailparser`, `nodemailer`. |
 | **Network** | It talks to your IMAP and SMTP hosts, and to your password manager if you chose that source. Nothing else. |

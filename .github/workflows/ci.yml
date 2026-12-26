@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lifeos: [v8.761.0, v10.0.215.1]
+        lifeos: [v8.761.0, v10.0.215.1, v10.0.311.1]
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
